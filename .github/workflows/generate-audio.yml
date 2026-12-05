@@ -1,4 +1,3 @@
-
 name: Auto Generate Sahih Muslim Audio
 on:
   workflow_dispatch:
@@ -6,11 +5,15 @@ on:
       start:
         description: 'Start Hadith Number'
         required: true
-        default: '101'
+        default: '1'
       end:
         description: 'End Hadith Number'
         required: true
         default: '1500'
+      overwrite:
+        description: 'Overwrite existing files? (true/false)'
+        required: true
+        default: 'true'
 
 permissions:
   contents: write
@@ -24,27 +27,63 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install edge-tts
-      - name: Run Audio Generator
+      - name: Run Clean Indian Urdu Audio Generator
         run: |
           python -c "
-          import asyncio, os, json, urllib.request, edge_tts
-          START, END = int('${{ github.event.inputs.start }}'), int('${{ github.event.inputs.end }}')
+          import asyncio, os, re, json, urllib.request, edge_tts
+
+          START = int('${{ github.event.inputs.start }}')
+          END = int('${{ github.event.inputs.end }}')
+          OVERWRITE = '${{ github.event.inputs.overwrite }}'.lower() == 'true'
+
           os.makedirs('urdu', exist_ok=True)
-          data = json.loads(urllib.request.urlopen('https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/urd-muslim.json').read().decode())
-          async def gen(n, t):
+          url = 'https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/urd-muslim.json'
+          data = json.loads(urllib.request.urlopen(url).read().decode('utf-8'))
+
+          def clean_urdu_text(text):
+              # Brackets aur references hatayein jo robotic lagte hain
+              text = re.sub(r'\[[^\]]*\]', '', text)
+              text = re.sub(r'\([^\)]*\)', '', text)
+              # Honorific symbols ko natural spoken Urdu words mein badlein
+              text = text.replace('ﷺ', ' صلی اللہ علیہ وسلم ')
+              text = text.replace('ؓ', ' رضی اللہ عنہ ')
+              text = text.replace('رحمہ اللہ', ' رحمۃ اللہ علیہ ')
+              # Extra symbols aur slashes saaf karein
+              text = re.sub(r'[/\\*_#\"“”‘’]', ' ', text)
+              # Natural pauses ke liye punctuation normalize karein
+              text = text.replace('۔', '۔ ')
+              text = text.replace('،', '، ')
+              text = text.replace(':', '، ')
+              text = re.sub(r'\s+', ' ', text).strip()
+              return text
+
+          async def gen(n, raw_text):
               p = f'urdu/{n}.mp3'
-              if os.path.exists(p) and os.path.getsize(p) > 500: return
-              try: await edge_tts.Communicate(t, 'ur-PK-AsadNeural', rate='-5%').save(p)
-              except Exception as e: print(n, e)
+              if not OVERWRITE and os.path.exists(p) and os.path.getsize(p) > 500:
+                  return
+              cleaned = clean_urdu_text(raw_text)
+              if not cleaned:
+                  return
+              try:
+                  # Indian Urdu Male Neural Voice, thoda slow (-8%) aur clear
+                  comm = edge_tts.Communicate(cleaned, 'ur-IN-SalmanNeural', rate='-8%')
+                  await comm.save(p)
+              except Exception as e:
+                  print(f'Error on #{n}:', e)
+
           async def main():
               tasks = []
               for h in data['hadiths']:
-                  n, t = h.get('hadithnumber'), h.get('text', '').strip()
+                  n = h.get('hadithnumber')
+                  t = h.get('text', '').strip()
                   if isinstance(n, int) and t and START <= n <= END:
                       tasks.append(gen(n, t))
-                      if len(tasks) >= 10:
-                          await asyncio.gather(*tasks); tasks = []
-              if tasks: await asyncio.gather(*tasks)
+                      if len(tasks) >= 8:
+                          await asyncio.gather(*tasks)
+                          tasks = []
+              if tasks:
+                  await asyncio.gather(*tasks)
+
           asyncio.run(main())
           "
       - name: Commit & Push MP3s
@@ -52,5 +91,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add urdu/
-          git commit -m "Add Urdu audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
+          git commit -m "Update Indian Urdu audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
           git push
