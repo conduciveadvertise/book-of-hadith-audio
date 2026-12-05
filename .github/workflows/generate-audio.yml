@@ -1,1 +1,56 @@
 
+name: Auto Generate Sahih Muslim Audio
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: 'Start Hadith Number'
+        required: true
+        default: '101'
+      end:
+        description: 'End Hadith Number'
+        required: true
+        default: '1500'
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install edge-tts
+      - name: Run Audio Generator
+        run: |
+          python -c "
+          import asyncio, os, json, urllib.request, edge_tts
+          START, END = int('${{ github.event.inputs.start }}'), int('${{ github.event.inputs.end }}')
+          os.makedirs('urdu', exist_ok=True)
+          data = json.loads(urllib.request.urlopen('https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/urd-muslim.json').read().decode())
+          async def gen(n, t):
+              p = f'urdu/{n}.mp3'
+              if os.path.exists(p) and os.path.getsize(p) > 500: return
+              try: await edge_tts.Communicate(t, 'ur-PK-AsadNeural', rate='-5%').save(p)
+              except Exception as e: print(n, e)
+          async def main():
+              tasks = []
+              for h in data['hadiths']:
+                  n, t = h.get('hadithnumber'), h.get('text', '').strip()
+                  if isinstance(n, int) and t and START <= n <= END:
+                      tasks.append(gen(n, t))
+                      if len(tasks) >= 10:
+                          await asyncio.gather(*tasks); tasks = []
+              if tasks: await asyncio.gather(*tasks)
+          asyncio.run(main())
+          "
+      - name: Commit & Push MP3s
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add urdu/
+          git commit -m "Add Urdu audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
+          git push
