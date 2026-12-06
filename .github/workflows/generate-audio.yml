@@ -26,13 +26,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install edge-tts indic-transliteration
-      - name: Run Natural Human-Like Audio Generator
+      - run: pip install edge-tts
+      - name: Run Smooth MadhurNeural Audio Generator
         run: |
           python -c "
           import asyncio, os, re, json, urllib.request, edge_tts
-          from indic_transliteration import sanscript
-          from indic_transliteration.sanscript import transliterate
 
           START = int('${{ github.event.inputs.start }}')
           END = int('${{ github.event.inputs.end }}')
@@ -42,55 +40,96 @@ jobs:
           url = 'https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/urd-muslim.json'
           data = json.loads(urllib.request.urlopen(url).read().decode('utf-8'))
 
-          def prepare_natural_speech(text):
+          def urdu_to_smooth_hindi(text):
               # 1. Brackets aur references hatayein
               text = re.sub(r'\[[^\]]*\]', '', text)
               text = re.sub(r'\([^\)]*\)', '', text)
 
-              # 2. Islamic honorifics ko clear spoken words mein badlein
-              replacements = {
-                  'ﷺ': ' सल्लल्लाहु अलैहि वसल्लम, ',
-                  'صلی اللہ علیہ وسلم': ' सल्लल्लाहु अलैहि वसल्लम, ',
-                  'ؓ': ' रज़ियल्लाहु अन्हु, ',
-                  'رضی اللہ عنہ': ' रज़ियल्लाहु अन्हु, ',
-                  'رضی اللہ عنہا': ' रज़ियल्लाहु अन्हा, ',
-                  'رسول اللہ': ' रसूलुल्लाह ',
-                  'اللہ': ' अल्लाह ',
-                  'حدیث': ' हदीस ',
-                  'روایت': ' रिवायत ',
-                  'فرمایا': ' फ़रमाया, ',
-                  'کہا': ' कहा, ',
-                  '۔': '। ... ',
-                  '،': ', '
+              # 2. Common Islamic terms & connectors ko natural spoken Hindi mein badlein
+              phrases = [
+                  ('صلی اللہ علیہ وسلم', ' सल्लल्लाहु अलैहि वसल्लम '),
+                  ('ﷺ', ' सल्लल्लाहु अलैहि वसल्लम '),
+                  ('رضی اللہ عنہ', ' रज़ियल्लाहु अन्हु '),
+                  ('رضی اللہ عنہا', ' रज़ियल्लाहु अन्हा '),
+                  ('ؓ', ' रज़ियल्लाहु अन्हु '),
+                  ('رسول اللہ', ' रसूलुल्लाह '),
+                  ('نبی کریم', ' नबी करीम '),
+                  ('اللہ تعالیٰ', ' अल्लाह तआला '),
+                  ('اللہ', ' अल्लाह '),
+                  ('حدیث', ' हदीस '),
+                  ('روایت ہے', ' रिवायत है '),
+                  ('روایت', ' रिवायत '),
+                  ('بیان کیا', ' बयान किया '),
+                  ('فرمایا', ' फ़रमाया '),
+                  ('کہا کہ', ' कहा कि '),
+                  ('کہا', ' कहा '),
+                  ('انہوں نے', ' उन्होंने '),
+                  ('ان سے', ' उनसे '),
+                  ('سے روایت', ' से रिवायत '),
+                  ('کے پاس', ' के पास '),
+                  ('کے ساتھ', ' के साथ '),
+                  ('کے لیے', ' के लिए '),
+                  ('نہیں', ' नहीं '),
+                  ('ہیں', ' हैं '),
+                  ('ہے', ' है '),
+                  ('تھا', ' था '),
+                  ('تھی', ' थी '),
+                  ('تھے', ' थे '),
+                  ('اور', ' और '),
+                  ('لیکن', ' लेकिन '),
+                  ('پھر', ' फिर '),
+                  ('جب', ' जब '),
+                  ('تو', ' तो '),
+                  ('جو', ' जो '),
+                  ('وہ', ' वह '),
+                  ('یہ', ' यह '),
+                  ('اس', ' इस '),
+                  ('ان', ' उन '),
+                  ('ہم', ' हम '),
+                  ('تم', ' तुम '),
+                  ('میں', ' में '),
+                  ('پر', ' पर '),
+                  ('کو', ' को '),
+                  ('کا', ' का '),
+                  ('کی', ' की '),
+                  ('کے', ' के '),
+                  ('سے', ' से '),
+                  ('نے', ' ने '),
+                  ('کہ', ' कि '),
+                  ('۔', '। '),
+                  ('،', ', '),
+                  (':', ', ')
+              ]
+              for ur, hi in phrases:
+                  text = text.replace(ur, hi)
+
+              # 3. Baaki bache Urdu haroof ko smooth phonetic Devanagari mein map karein (bina halant ke)
+              char_map = {
+                  'آ': 'आ', 'ا': 'अ', 'ب': 'ब', 'پ': 'प', 'ت': 'त', 'ٹ': 'ट', 'ث': 'स',
+                  'ج': 'ज', 'چ': 'च', 'ح': 'ह', 'خ': 'ख़', 'د': 'द', 'ڈ': 'ड', 'ذ': 'ज़',
+                  'ر': 'र', 'ڑ': 'ड़', 'ز': 'ज़', 'ژ': 'ज़', 'स': 'स', 'س': 'स', 'ش': 'श',
+                  'ص': 'स', 'ض': 'ज़', 'ط': 'त', 'ظ': 'ज़', 'ع': 'अ', 'غ': 'ग़', 'ف': 'फ़',
+                  'ق': 'क़', 'ک': 'क', 'گ': 'ग', 'ل': 'ल', 'م': 'म', 'ن': 'न', 'ں': 'ं',
+                  'و': 'ो', 'ہ': 'ह', 'ھ': 'ह', 'ء': '', 'ی': 'ी', 'ے': 'े', '؟': '?'
               }
-              for k, v in replacements.items():
-                  text = text.replace(k, v)
-
-              # 3. Urdu script ko Hindi/Devanagari phonetics mein badlein taaki MadhurNeural natural bole
-              try:
-                  text = transliterate(text, sanscript.URDU, sanscript.DEVANAGARI)
-              except Exception:
-                  pass
-
-              text = re.sub(r'[/\\*_#\"“”‘’]', ' ', text)
-              text = re.sub(r'\s+', ' ', text).strip()
-              return text
+              out = []
+              for ch in text:
+                  out.append(char_map.get(ch, ch))
+              res = ''.join(out)
+              res = re.sub(r'[/\\*_#\"“”‘’]', ' ', res)
+              res = re.sub(r'\s+', ' ', res).strip()
+              return res
 
           async def gen(n, raw_text):
               p = f'urdu/{n}.mp3'
               if not OVERWRITE and os.path.exists(p) and os.path.getsize(p) > 500:
                   return
-              spoken_text = prepare_natural_speech(raw_text)
-              if not spoken_text:
+              spoken = urdu_to_smooth_hindi(raw_text)
+              if not spoken:
                   return
               try:
-                  # hi-IN-MadhurNeural sabse natural human-like Indian voice hai
-                  comm = edge_tts.Communicate(
-                      spoken_text,
-                      'hi-IN-MadhurNeural',
-                      rate='-6%',
-                      pitch='-2Hz'
-                  )
+                  # Natural flow speed (-2%) aur normal pitch (+0Hz)
+                  comm = edge_tts.Communicate(spoken, 'hi-IN-MadhurNeural', rate='-2%')
                   await comm.save(p)
               except Exception as e:
                   print(f'Error on #{n}:', e)
@@ -115,5 +154,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add urdu/
-          git commit -m "Generate natural voice audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
+          git commit -m "Smooth MadhurNeural audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
           git push
