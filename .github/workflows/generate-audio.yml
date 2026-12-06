@@ -9,7 +9,7 @@ on:
       end:
         description: 'End Hadith Number'
         required: true
-        default: '1500'
+        default: '10'
       overwrite:
         description: 'Overwrite existing files? (true/false)'
         required: true
@@ -26,11 +26,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install edge-tts
-      - name: Run Clean Indian Urdu Audio Generator
+      - run: pip install edge-tts indic-transliteration
+      - name: Run Natural Human-Like Audio Generator
         run: |
           python -c "
           import asyncio, os, re, json, urllib.request, edge_tts
+          from indic_transliteration import sanscript
+          from indic_transliteration.sanscript import transliterate
 
           START = int('${{ github.event.inputs.start }}')
           END = int('${{ github.event.inputs.end }}')
@@ -40,20 +42,37 @@ jobs:
           url = 'https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/urd-muslim.json'
           data = json.loads(urllib.request.urlopen(url).read().decode('utf-8'))
 
-          def clean_urdu_text(text):
-              # Brackets aur references hatayein jo robotic lagte hain
+          def prepare_natural_speech(text):
+              # 1. Brackets aur references hatayein
               text = re.sub(r'\[[^\]]*\]', '', text)
               text = re.sub(r'\([^\)]*\)', '', text)
-              # Honorific symbols ko natural spoken Urdu words mein badlein
-              text = text.replace('ﷺ', ' صلی اللہ علیہ وسلم ')
-              text = text.replace('ؓ', ' رضی اللہ عنہ ')
-              text = text.replace('رحمہ اللہ', ' رحمۃ اللہ علیہ ')
-              # Extra symbols aur slashes saaf karein
+
+              # 2. Islamic honorifics ko clear spoken words mein badlein
+              replacements = {
+                  'ﷺ': ' सल्लल्लाहु अलैहि वसल्लम, ',
+                  'صلی اللہ علیہ وسلم': ' सल्लल्लाहु अलैहि वसल्लम, ',
+                  'ؓ': ' रज़ियल्लाहु अन्हु, ',
+                  'رضی اللہ عنہ': ' रज़ियल्लाहु अन्हु, ',
+                  'رضی اللہ عنہا': ' रज़ियल्लाहु अन्हा, ',
+                  'رسول اللہ': ' रसूलुल्लाह ',
+                  'اللہ': ' अल्लाह ',
+                  'حدیث': ' हदीस ',
+                  'روایت': ' रिवायत ',
+                  'فرمایا': ' फ़रमाया, ',
+                  'کہا': ' कहा, ',
+                  '۔': '। ... ',
+                  '،': ', '
+              }
+              for k, v in replacements.items():
+                  text = text.replace(k, v)
+
+              # 3. Urdu script ko Hindi/Devanagari phonetics mein badlein taaki MadhurNeural natural bole
+              try:
+                  text = transliterate(text, sanscript.URDU, sanscript.DEVANAGARI)
+              except Exception:
+                  pass
+
               text = re.sub(r'[/\\*_#\"“”‘’]', ' ', text)
-              # Natural pauses ke liye punctuation normalize karein
-              text = text.replace('۔', '۔ ')
-              text = text.replace('،', '، ')
-              text = text.replace(':', '، ')
               text = re.sub(r'\s+', ' ', text).strip()
               return text
 
@@ -61,12 +80,17 @@ jobs:
               p = f'urdu/{n}.mp3'
               if not OVERWRITE and os.path.exists(p) and os.path.getsize(p) > 500:
                   return
-              cleaned = clean_urdu_text(raw_text)
-              if not cleaned:
+              spoken_text = prepare_natural_speech(raw_text)
+              if not spoken_text:
                   return
               try:
-                  # Indian Urdu Male Neural Voice, thoda slow (-8%) aur clear
-                  comm = edge_tts.Communicate(cleaned, 'ur-IN-SalmanNeural', rate='-8%')
+                  # hi-IN-MadhurNeural sabse natural human-like Indian voice hai
+                  comm = edge_tts.Communicate(
+                      spoken_text,
+                      'hi-IN-MadhurNeural',
+                      rate='-6%',
+                      pitch='-2Hz'
+                  )
                   await comm.save(p)
               except Exception as e:
                   print(f'Error on #{n}:', e)
@@ -78,7 +102,7 @@ jobs:
                   t = h.get('text', '').strip()
                   if isinstance(n, int) and t and START <= n <= END:
                       tasks.append(gen(n, t))
-                      if len(tasks) >= 8:
+                      if len(tasks) >= 5:
                           await asyncio.gather(*tasks)
                           tasks = []
               if tasks:
@@ -91,5 +115,5 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add urdu/
-          git commit -m "Update Indian Urdu audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
+          git commit -m "Generate natural voice audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
           git push
