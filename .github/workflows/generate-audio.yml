@@ -18,11 +18,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: audio-generator-group
+  cancel-in-progress: false
+
 jobs:
   generate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -41,11 +47,9 @@ jobs:
           data = json.loads(urllib.request.urlopen(url).read().decode('utf-8'))
 
           def urdu_to_smooth_hindi(text):
-              # 1. Brackets aur references hatayein
               text = re.sub(r'\[[^\]]*\]', '', text)
               text = re.sub(r'\([^\)]*\)', '', text)
 
-              # 2. Common Islamic terms & connectors ko natural spoken Hindi mein badlein
               phrases = [
                   ('صلی اللہ علیہ وسلم', ' सल्लल्लाहु अलैहि वसल्लम '),
                   ('ﷺ', ' सल्लल्लाहु अलैहि वसल्लम '),
@@ -103,18 +107,15 @@ jobs:
               for ur, hi in phrases:
                   text = text.replace(ur, hi)
 
-              # 3. Baaki bache Urdu haroof ko smooth phonetic Devanagari mein map karein (bina halant ke)
               char_map = {
                   'آ': 'आ', 'ا': 'अ', 'ب': 'ब', 'پ': 'प', 'ت': 'त', 'ٹ': 'ट', 'ث': 'स',
                   'ج': 'ज', 'چ': 'च', 'ح': 'ह', 'خ': 'ख़', 'د': 'द', 'ڈ': 'ड', 'ذ': 'ज़',
-                  'ر': 'र', 'ڑ': 'ड़', 'ز': 'ज़', 'ژ': 'ज़', 'स': 'स', 'س': 'स', 'ش': 'श',
+                  'ر': 'र', 'ڑ': 'ड़', 'ز': 'ज़', 'ژ': 'ज़', 'س': 'स', 'ش': 'श',
                   'ص': 'स', 'ض': 'ज़', 'ط': 'त', 'ظ': 'ज़', 'ع': 'अ', 'غ': 'ग़', 'ف': 'फ़',
                   'ق': 'क़', 'ک': 'क', 'گ': 'ग', 'ل': 'ल', 'م': 'म', 'ن': 'न', 'ں': 'ं',
                   'و': 'ो', 'ہ': 'ह', 'ھ': 'ह', 'ء': '', 'ی': 'ी', 'ے': 'े', '؟': '?'
               }
-              out = []
-              for ch in text:
-                  out.append(char_map.get(ch, ch))
+              out = [char_map.get(ch, ch) for ch in text]
               res = ''.join(out)
               res = re.sub(r'[/\\*_#\"“”‘’]', ' ', res)
               res = re.sub(r'\s+', ' ', res).strip()
@@ -128,7 +129,6 @@ jobs:
               if not spoken:
                   return
               try:
-                  # Natural flow speed (-2%) aur normal pitch (+0Hz)
                   comm = edge_tts.Communicate(spoken, 'hi-IN-MadhurNeural', rate='-2%')
                   await comm.save(p)
               except Exception as e:
@@ -141,7 +141,7 @@ jobs:
                   t = h.get('text', '').strip()
                   if isinstance(n, int) and t and START <= n <= END:
                       tasks.append(gen(n, t))
-                      if len(tasks) >= 5:
+                      if len(tasks) >= 10:
                           await asyncio.gather(*tasks)
                           tasks = []
               if tasks:
@@ -149,10 +149,11 @@ jobs:
 
           asyncio.run(main())
           "
-      - name: Commit & Push MP3s
+      - name: Commit & Safe Push MP3s
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
           git add urdu/
           git commit -m "Smooth MadhurNeural audio ${{ github.event.inputs.start }}-${{ github.event.inputs.end }}" || exit 0
-          git push
+          git pull --rebase origin main
+          git push origin main
